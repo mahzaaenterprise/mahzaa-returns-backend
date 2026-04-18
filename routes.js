@@ -7,8 +7,6 @@ const { Resend } = require('resend');
 const multer = require('multer');
 const crypto = require('crypto');
 
-require('dotenv').config();
-
 cloudinary.config({
   cloud_name: process.env.CLOUDINARY_CLOUD_NAME,
   api_key: process.env.CLOUDINARY_API_KEY,
@@ -222,6 +220,53 @@ router.get('/admin', async (req, res) => {
       ${rows}
     </table>
   `);
+});
+
+// Verify guest order
+router.post('/verify-guest', async (req, res) => {
+  try {
+    const { order_id, email } = req.body;
+
+    const response = await fetch(
+      `https://${process.env.SHOPIFY_STORE_URL}/admin/api/2024-01/orders.json?name=%23${order_id}&status=any`,
+      {
+        headers: {
+          'X-Shopify-Access-Token': process.env.SHOPIFY_ADMIN_API_TOKEN,
+          'Content-Type': 'application/json'
+        }
+      }
+    );
+
+    const data = await response.json();
+    const order = data.orders?.[0];
+
+    if (!order) {
+      return res.json({ valid: false, message: 'Order not found.' });
+    }
+
+    if (order.email.toLowerCase() !== email.toLowerCase()) {
+      return res.json({ valid: false, message: 'Email does not match this order.' });
+    }
+
+    const fulfillment = order.fulfillments?.[0];
+    if (!fulfillment || fulfillment.shipment_status !== 'delivered') {
+      return res.json({ valid: false, message: 'Order has not been delivered yet.' });
+    }
+
+    const deliveredAt = new Date(fulfillment.updated_at);
+    const now = new Date();
+    const hoursDiff = (now - deliveredAt) / (1000 * 60 * 60);
+
+    if (hoursDiff > 24) {
+      return res.json({ valid: false, message: 'Return window has expired. Returns must be requested within 24 hours of delivery.' });
+    }
+
+    res.json({ valid: true });
+
+  } catch (error) {
+    console.error(error);
+    res.status(500).json({ valid: false, message: 'Something went wrong.' });
+  }
 });
 
 module.exports = router;
